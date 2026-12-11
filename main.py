@@ -1,3 +1,6 @@
+import os
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, ContextTypes, filters, ConversationHandler
 from config import BOT_TOKEN, ADMIN_IDS
@@ -8,7 +11,23 @@ from likes_api import send_likes
 UID, REGION = range(2)
 BROADCAST = 10
 
-REGIONS = ["BD", "IN", "BR", "ID", "VN", "SG", "US", "PK", "NA", "EU"]
+REGIONS = ["IND", "BD", "PK", "BR", "ID", "SG", "TH", "TW", "VN", "ME", "US", "EU"]
+
+# ---- Render Keep Alive Web Server ----
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"RGX Bot is Alive! ✅")
+    def log_message(self, format, *args):
+        return
+
+def run_web_server():
+    port = int(os.environ.get("PORT", 10000))
+    server = HTTPServer(("0.0.0.0", port), Handler)
+    print(f"Web Server Running on Port {port}")
+    server.serve_forever()
 
 def main_menu(is_admin=False):
     keyboard = [
@@ -67,7 +86,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif q.data.startswith("region_"):
         region = q.data.split("_")[1]
         context.user_data["region"] = region
-        await q.edit_message_text(f"✅ Region set: **{region}**\n\nEkhon /sendlikes diye UID dao.", parse_mode="Markdown", reply_markup=main_menu(is_admin))
+        await q.edit_message_text(f"✅ Region set: **{region}**\n\nEkhon Send Likes e click kore UID dao.", parse_mode="Markdown", reply_markup=main_menu(is_admin))
     elif q.data == "profile":
         await q.edit_message_text(f"👤 **My Profile**\n\nID: `{user.id}`\nName: {user.first_name}\nUsername: @{user.username}\nRegion: {context.user_data.get('region','Not Set')}", parse_mode="Markdown", reply_markup=main_menu(is_admin))
     elif q.data == "history":
@@ -98,7 +117,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text("📢 Broadcast message pathao:")
         return BROADCAST
     elif q.data == "admin_maint":
-        await q.edit_message_text("🔧 Maintenance mode toggle - ekhono implement kora baki (settings table use koro)", reply_markup=admin_menu())
+        await q.edit_message_text("🔧 Maintenance mode toggle - ekhono implement kora baki", reply_markup=admin_menu())
 
 async def get_uid(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.message.text.strip()
@@ -111,13 +130,12 @@ async def get_uid(update: Update, context: ContextTypes.DEFAULT_TYPE):
     result = await send_likes(uid, region)
     add_history(update.effective_user.id, uid, region, result["before"], result["after"], result["status"])
     if result["status"] == "Success":
-        await update.message.reply_text(f"✅ **SUCCESS!**\n\nUID: `{uid}`\nRegion: {region}\nBefore: {result['before']}\nAfter: {result['after']}\nAdded: {result['after']-result['before']} Likes ❤️", parse_mode="Markdown", reply_markup=main_menu(update.effective_user.id in ADMIN_IDS))
+        await update.message.reply_text(f"✅ **SUCCESS!**\n\nUID: `{uid}`\nRegion: {region}\nPlayer: {result.get('player','Unknown')}\nBefore: {result['before']}\nAfter: {result['after']}\nAdded: {result['after']-result['before']} Likes ❤️", parse_mode="Markdown", reply_markup=main_menu(update.effective_user.id in ADMIN_IDS))
     else:
         await update.message.reply_text(f"❌ Failed! Pore abar try koro.\nError: {result['raw']}", reply_markup=main_menu(update.effective_user.id in ADMIN_IDS))
     return ConversationHandler.END
 
 async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    # Simple broadcast - DB theke sob user ke pathabe
     import sqlite3
     conn = sqlite3.connect("rgx.db")
     users = conn.execute("SELECT user_id FROM users").fetchall()
@@ -138,8 +156,10 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def main():
     init_db()
+    # Render er jonno Web Server alada thread e chalao
+    threading.Thread(target=run_web_server, daemon=True).start()
+    
     app = Application.builder().token(BOT_TOKEN).build()
-
     conv = ConversationHandler(
         entry_points=[CallbackQueryHandler(button_handler, pattern="^send_likes$")],
         states={
